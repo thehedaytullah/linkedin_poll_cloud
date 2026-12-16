@@ -1,15 +1,16 @@
 # LinkedIn job poll in the cloud: every hour, whether or not the laptop is awake.
 #
 # Where this sits in the hour, with the Mac:
-#   :23-:28  this run polls (cron :23 + a random 0-5 min)
-#   :38      the latest a punctual run can still be going (15 min timeout, counted from the job starting)
+#   :32-:39  this run polls (cron :32 + a random 0-7 min)
+#   :10      hard stop, on the wall clock, in the following hour - and never more than 38 minutes of polling
 #   :45      the Mac polls as well (schedule/linkedin_poll.sh), finishing by about :00
 #   :15      the Mac scores, tailors and emails what both polls found
 #
-# The timeout alone does not guarantee that, because GitHub often starts a scheduled job late - sometimes by
-# more than an hour - and the 15 minutes run from whenever it actually starts. So the step below checks the
-# real clock and skips the poll outright if scoring is close, the same rule schedule/linkedin_poll.sh applies
-# on the Mac. Skipping costs nothing: the window comes from a watermark, so the next run reaches further back.
+# timeout-minutes cannot express that stop, because it counts from whenever GitHub starts the job and GitHub
+# often starts a scheduled job late. So the poll runs under `timeout`, given the seconds remaining until the
+# next :10, and timeout-minutes is only a backstop. The step before it checks the clock and skips the poll
+# outright if scoring is close, the same rule schedule/linkedin_poll.sh applies on the Mac. Skipping costs
+# nothing: the window comes from a watermark, so the next run reaches further back.
 # Reads LinkedIn's unauthenticated guest job search for both profiles' titles over the Netherlands and writes
 # new postings to public.linkedin_jobs. Scoring, tailoring and email stay on the Mac (run_hourly.py), which
 # reads that table when it next runs.
@@ -20,15 +21,13 @@ name: linkedin poll
 
 on:
   schedule:
-    # Once an hour, at an odd minute because GitHub's scheduler is busiest and latest on the hour. The run
-    # then sleeps a random 0-9 minutes (see below), so it actually arrives somewhere in :23-:32 and never at
-    # the same moment twice.
+    # Once an hour at :32. An odd minute because GitHub's scheduler is busiest and latest on the hour, and
+    # the run then waits a random 0-7 minutes, so it actually polls somewhere in :32-:39.
     #
     # Once rather than twice is safe because of the watermark: the window is measured from the newest
     # fetched_at in linkedin_jobs, so a run that GitHub delays, drops or refuses simply makes the next run
-    # reach further back. Nothing is lost by polling less often - only by polling with a fixed window, which
-    # is what this replaced. Fewer runs also means fewer 429s, and from a GitHub IP those are frequent.
-    - cron: "23 * * * *"
+    # reach further back. Fewer runs also means fewer 429s, and from a GitHub IP those are frequent.
+    - cron: "32 * * * *"
   workflow_dispatch:         # the "Run workflow" button, for testing
     inputs:
       profile:
@@ -49,7 +48,8 @@ jobs:
     # Hard bound, so this can never still be running when the Mac starts scoring at :15. Starting at :23-:28
     # it is finished by :43 at the very latest. A run cut off here loses nothing: the watermark means the next
     # one reaches back over the same ground.
-    timeout-minutes: 15
+    # Only a backstop: the real stop is the wall-clock deadline passed to `timeout` below.
+    timeout-minutes: 52
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -62,10 +62,8 @@ jobs:
       - name: Wait a random few minutes
         # GitHub runs every scheduled workflow on the planet at the same minute, so an exact cron looks like a
         # robot and arrives in a crowd. A random delay spreads this run across the hour.
-        # 0-5 minutes, not 0-9: a punctual run then polls within :23-:28 and is done well before the Mac's
-        # :45 poll, so the two never hit LinkedIn at once.
         run: |
-          WAIT=$(( RANDOM % 300 ))
+          WAIT=$(( RANDOM % 420 ))
           echo "sleeping ${WAIT}s before polling"
           sleep "$WAIT"
 
@@ -83,12 +81,37 @@ jobs:
           fi
 
       - name: Poll LinkedIn into Supabase
-        if: env.SKIP_POLL != '1' 
+        if: env.SKIP_POLL != '1'
         env:
           # Must be the IPv4 pooler URL: GitHub runners have no IPv6, so a direct Supabase host cannot be reached.
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          # Wider pauses than the Mac uses. A runner's datacenter address draws a 429 on roughly half of all
+          # searches, where a home connection draws almost none, so this trades runtime for fewer refusals.
+          # linkedin_poll.py keeps its own narrower defaults when these are unset.
+          POLL_PAUSE: "10,22"
+          POLL_PAGE_PAUSE: "14,26"
+          POLL_DESC_PAUSE: "6,16"
+          POLL_BLOCKED_WAIT: "5,20"
         run: |
-          python linkedin_poll.py ${{ github.event.inputs.profile && format('-p {0}', github.event.inputs.profile) || '' }}
+          # Stop on the wall clock at the next :10, and never poll for more than 38 minutes (:32 to :10). A
+          # job GitHub starts just after :10 would otherwise get a nearly full hour of requests.
+          MIN=$(date -u +%-M); SEC=$(date -u +%-S)
+          LEFT=$(( ((10 - MIN + 60) % 60) * 60 - SEC ))
+          [ "$LEFT" -le 0 ] && LEFT=$(( LEFT + 3600 ))
+          [ "$LEFT" -gt 2280 ] && LEFT=2280
+          echo "polling with a hard stop in ${LEFT}s (at the next :10, 38 min at most)"
+          # SIGINT, not SIGKILL: the poller unwinds and its summary still reaches the log. Exit 124 is
+          # timeout's own "deadline reached", which is a clean stop here, not a failure - whatever was
+          # written is kept and the watermark makes the next run reach back over the rest.
+          set +e
+          timeout --signal=INT "${LEFT}s" python linkedin_poll.py ${{ github.event.inputs.profile && format('-p {0}', github.event.inputs.profile) || '' }}
+          RC=$?
+          set -e
+          if [ "$RC" -eq 124 ] || [ "$RC" -eq 130 ]; then
+            echo "hit the ${LEFT}s deadline and stopped there; the next run picks up the rest"
+            exit 0
+          fi
+          exit "$RC"
 
       - name: What the poll did
         if: always()

@@ -40,14 +40,35 @@ API = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
 POSTING = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{job_id}"   # the card has no body text
 LOCATION = "Netherlands"
 MIN_WINDOW = 4500         # 75 minutes: the floor, so a run minutes after the last one still sees something
-PAGE_PAUSE = (8.0, 14.0)  # seconds between pages of the same search: pages are the extra load
 MAX_WINDOW = 7 * 86400    # a week: the ceiling, so a long gap cannot ask LinkedIn for everything ever posted
-DESC_PAUSE = (2.0, 10.0)   # seconds between description fetches
 PAGE = 10                 # LinkedIn's own page size for this endpoint, measured: start=0/10/20 each give 10
 PER_SEARCH = 30           # most cards to take for one search role, across pages
-PAUSE = (4.0, 12.0)        # seconds between searches
-BLOCKED_WAIT = (3.0, 15.0) # first backoff after a 429/403/999; doubles each retry
 RETRIES = 3
+
+
+def _pause(name: str, lo: float, hi: float) -> tuple[float, float]:
+    """A pause range, overridable from the environment as "lo,hi" seconds.
+
+    The same file runs here and on GitHub Actions, and the two need different pacing: a GitHub runner's
+    datacenter address draws a 429 on roughly half of all searches, where this Mac's home connection draws
+    almost none. Rather than slow the Mac down to suit the runner, the workflow sets wider values itself.
+    """
+    raw = os.environ.get(name, "").strip()
+    if raw:
+        try:
+            a, b = (float(x) for x in raw.split(",", 1))
+            if 0 <= a <= b <= 600:
+                return a, b
+            print(f"  ignoring {name}={raw!r}: want 0 <= lo <= hi <= 600", file=sys.stderr)
+        except ValueError:
+            print(f"  ignoring {name}={raw!r}: want two numbers, 'lo,hi'", file=sys.stderr)
+    return lo, hi
+
+
+PAUSE = _pause("POLL_PAUSE", 4.0, 12.0)              # seconds between searches
+PAGE_PAUSE = _pause("POLL_PAGE_PAUSE", 8.0, 14.0)    # between pages of one search: pages are the extra load
+DESC_PAUSE = _pause("POLL_DESC_PAUSE", 2.0, 10.0)    # between description fetches
+BLOCKED_WAIT = _pause("POLL_BLOCKED_WAIT", 3.0, 15.0)  # first backoff after a 429/403/999; doubles each retry
 
 # A plain desktop browser string. Deliberately carries nothing identifying about the user.
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
