@@ -1,0 +1,62 @@
+# LinkedIn job poll in the cloud: every hour, whether or not the laptop is awake.
+# Reads LinkedIn's unauthenticated guest job search for both profiles' titles over the Netherlands and writes
+# new postings to public.linkedin_jobs. Scoring, tailoring and email stay on the Mac (run_hourly.py), which
+# reads that table when it next runs.
+#
+# Nothing is committed back: the table itself records when the last poll succeeded, so the window needs no
+# state in the repo. That is why this workflow needs no write permission.
+name: linkedin poll
+
+on:
+  schedule:
+    # Twice an hour at odd minutes, because GitHub's scheduler is both late and busy on the hour. Each run
+    # then sleeps a random 0-9 minutes (see below), so the real arrival time moves around and two runs rarely
+    # land close together. concurrency below means a run that is still going blocks the next rather than
+    # doubling the request rate.
+    - cron: "23 * * * *"
+    - cron: "53 * * * *"
+  workflow_dispatch:         # the "Run workflow" button, for testing
+    inputs:
+      profile:
+        description: "only this profile (blank = both)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read             # nothing is written back to the repo
+
+concurrency:
+  group: linkedin-poll
+  cancel-in-progress: false  # never kill a poll mid-way: it would leave descriptions half fetched
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25      # a long window can page; the pauses between requests are deliberate
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-cloud.txt
+      - run: pip install -r requirements-cloud.txt
+
+      - name: Wait a random few minutes
+        # GitHub runs every scheduled workflow on the planet at the same minute, so an exact cron looks like a
+        # robot and arrives in a crowd. A random delay spreads this run across the hour.
+        run: |
+          WAIT=$(( RANDOM % 540 ))
+          echo "sleeping ${WAIT}s before polling"
+          sleep "$WAIT"
+
+      - name: Poll LinkedIn into Supabase
+        env:
+          # Must be the IPv4 pooler URL: GitHub runners have no IPv6, so a direct Supabase host cannot be reached.
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+        run: |
+          python linkedin_poll.py ${{ github.event.inputs.profile && format('-p {0}', github.event.inputs.profile) || '' }}
+
+      - name: What the poll did
+        if: always()
+        run: tail -40 data/linkedin_poll.log || echo "no log written"

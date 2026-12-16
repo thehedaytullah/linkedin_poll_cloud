@@ -1,0 +1,7 @@
+# Just what linkedin_poll.py needs in GitHub Actions. The scoring and tailoring side (Claude CLI, email,
+# resume building) is not installed here: that runs on the Mac.
+requests>=2.32
+beautifulsoup4>=4.12
+psycopg[binary]>=3.2
+PyYAML>=6.0
+python-dotenv>=1.0

@@ -1,0 +1,8 @@
+# Nothing local belongs here: this repo exists only to run the poller in GitHub Actions.
+.env
+.venv/
+data/
+__pycache__/
+*.pyc
+*.bak
+*.bak-*

@@ -1,0 +1,29 @@
+# Only what linkedin_poll.py reads: the search roles and the excluded words.
+# The full profile - email, resume, apply and scoring settings - stays on the Mac and is not
+# needed to poll, so it is deliberately absent here.
+# Keep in step with job_agent_supabase/profiles/shaurya/config.yaml.
+
+search:
+  titles:
+  - Product Manager
+  - Senior Product Manager
+  - Product Owner
+  - Technical Product Manager
+  - Product Lead
+  - Head of Product
+  titles_frequent:
+  - Product Manager
+  - Product Owner
+filters:
+  title_exclude:
+  - intern
+  - internship
+  - stage
+  - werkstudent
+  - junior
+  - trainee
+  - marketing
+  - designer
+  - design
+  - analyst
+  - engineer
