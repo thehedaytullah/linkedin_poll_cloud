@@ -9,12 +9,15 @@ name: linkedin poll
 
 on:
   schedule:
-    # Twice an hour at odd minutes, because GitHub's scheduler is both late and busy on the hour. Each run
-    # then sleeps a random 0-9 minutes (see below), so the real arrival time moves around and two runs rarely
-    # land close together. concurrency below means a run that is still going blocks the next rather than
-    # doubling the request rate.
+    # Once an hour, at an odd minute because GitHub's scheduler is busiest and latest on the hour. The run
+    # then sleeps a random 0-9 minutes (see below), so it actually arrives somewhere in :23-:32 and never at
+    # the same moment twice.
+    #
+    # Once rather than twice is safe because of the watermark: the window is measured from the newest
+    # fetched_at in linkedin_jobs, so a run that GitHub delays, drops or refuses simply makes the next run
+    # reach further back. Nothing is lost by polling less often - only by polling with a fixed window, which
+    # is what this replaced. Fewer runs also means fewer 429s, and from a GitHub IP those are frequent.
     - cron: "23 * * * *"
-    - cron: "53 * * * *"
   workflow_dispatch:         # the "Run workflow" button, for testing
     inputs:
       profile:
