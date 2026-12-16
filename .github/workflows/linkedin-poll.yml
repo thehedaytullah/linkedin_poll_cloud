@@ -1,11 +1,15 @@
 # LinkedIn job poll in the cloud: every hour, whether or not the laptop is awake.
 #
 # Where this sits in the hour, with the Mac:
-#   :23-:28  this run starts (cron :23 + a random 0-5 min)
-#   :43      the latest it can still be running (15 min timeout)
+#   :23-:28  this run polls (cron :23 + a random 0-5 min)
+#   :38      the latest a punctual run can still be going (15 min timeout, counted from the job starting)
 #   :45      the Mac polls as well (schedule/linkedin_poll.sh), finishing by about :00
 #   :15      the Mac scores, tailors and emails what both polls found
-# So both polls are always finished before scoring begins, and the two never overlap each other.
+#
+# The timeout alone does not guarantee that, because GitHub often starts a scheduled job late - sometimes by
+# more than an hour - and the 15 minutes run from whenever it actually starts. So the step below checks the
+# real clock and skips the poll outright if scoring is close, the same rule schedule/linkedin_poll.sh applies
+# on the Mac. Skipping costs nothing: the window comes from a watermark, so the next run reaches further back.
 # Reads LinkedIn's unauthenticated guest job search for both profiles' titles over the Netherlands and writes
 # new postings to public.linkedin_jobs. Scoring, tailoring and email stay on the Mac (run_hourly.py), which
 # reads that table when it next runs.
@@ -58,14 +62,28 @@ jobs:
       - name: Wait a random few minutes
         # GitHub runs every scheduled workflow on the planet at the same minute, so an exact cron looks like a
         # robot and arrives in a crowd. A random delay spreads this run across the hour.
-        # 0-5 minutes, not 0-9: together with the 15 minute timeout it keeps the whole run inside :23-:43,
-        # well clear of the Mac's scoring run at :15.
+        # 0-5 minutes, not 0-9: a punctual run then polls within :23-:28 and is done well before the Mac's
+        # :45 poll, so the two never hit LinkedIn at once.
         run: |
           WAIT=$(( RANDOM % 300 ))
           echo "sleeping ${WAIT}s before polling"
           sleep "$WAIT"
 
+      - name: Skip if the Mac is about to score
+        # Minutes match between UTC and CET/CEST (both whole-hour offsets), so the minute of the hour is the
+        # same number here as on the Mac, and :15 is :15 either way.
+        run: |
+          NOW=$(date -u +%-M)
+          UNTIL=$(( (15 - NOW + 60) % 60 ))
+          if [ "$UNTIL" -lt 20 ]; then
+            echo "scoring starts in ${UNTIL} min - skipping this poll"
+            echo "SKIP_POLL=1" >> "$GITHUB_ENV"
+          else
+            echo "${UNTIL} min until scoring - polling"
+          fi
+
       - name: Poll LinkedIn into Supabase
+        if: env.SKIP_POLL != '1' 
         env:
           # Must be the IPv4 pooler URL: GitHub runners have no IPv6, so a direct Supabase host cannot be reached.
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
