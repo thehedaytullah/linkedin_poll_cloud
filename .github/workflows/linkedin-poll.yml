@@ -1,4 +1,11 @@
 # LinkedIn job poll in the cloud: every hour, whether or not the laptop is awake.
+#
+# Where this sits in the hour, with the Mac:
+#   :23-:28  this run starts (cron :23 + a random 0-5 min)
+#   :43      the latest it can still be running (15 min timeout)
+#   :45      the Mac polls as well (schedule/linkedin_poll.sh), finishing by about :00
+#   :15      the Mac scores, tailors and emails what both polls found
+# So both polls are always finished before scoring begins, and the two never overlap each other.
 # Reads LinkedIn's unauthenticated guest job search for both profiles' titles over the Netherlands and writes
 # new postings to public.linkedin_jobs. Scoring, tailoring and email stay on the Mac (run_hourly.py), which
 # reads that table when it next runs.
@@ -35,7 +42,10 @@ concurrency:
 jobs:
   poll:
     runs-on: ubuntu-latest
-    timeout-minutes: 25      # a long window can page; the pauses between requests are deliberate
+    # Hard bound, so this can never still be running when the Mac starts scoring at :15. Starting at :23-:28
+    # it is finished by :43 at the very latest. A run cut off here loses nothing: the watermark means the next
+    # one reaches back over the same ground.
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -48,8 +58,10 @@ jobs:
       - name: Wait a random few minutes
         # GitHub runs every scheduled workflow on the planet at the same minute, so an exact cron looks like a
         # robot and arrives in a crowd. A random delay spreads this run across the hour.
+        # 0-5 minutes, not 0-9: together with the 15 minute timeout it keeps the whole run inside :23-:43,
+        # well clear of the Mac's scoring run at :15.
         run: |
-          WAIT=$(( RANDOM % 540 ))
+          WAIT=$(( RANDOM % 300 ))
           echo "sleeping ${WAIT}s before polling"
           sleep "$WAIT"
 
