@@ -1,0 +1,66 @@
+# Free checks on a change, before it can reach the branch the poll actually runs from.
+#
+# Why this exists: linkedin-poll.yml runs on a schedule, and GitHub only schedules workflows on the default
+# branch, with `actions/checkout@v4` taking that branch fresh each run. So main IS the deployment - a merge is
+# the release and there is no deploy step to gate. A commit that breaks linkedin_poll.py does not fail loudly:
+# the next hourly poll simply collects nothing and the only symptom is a quiet gap in linkedin_jobs. A pull
+# request is therefore the single moment where a check can still run BEFORE the thing that is already live.
+#
+# push: branches [main] is deliberate as well, so a commit pushed straight to main - bypassing a pull request -
+# is still checked, even though by then it has already shipped.
+#
+# What is deliberately NOT here: running the poll. Not even --dry-run. A real search from a GitHub runner's
+# datacenter address draws a 429 on roughly half of all attempts and spends the same LinkedIn request budget
+# the hourly poll and the Mac's :13 backfill depend on. CI must cost LinkedIn nothing, so the furthest this
+# goes is importing the module and parsing the CLI (--help), which touches no network.
+name: checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read             # nothing is written back to the repo
+
+concurrency:                 # a new push supersedes the run still going for the same ref
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"          # same version linkedin-poll.yml runs the poll under
+          cache: pip
+          cache-dependency-path: requirements-cloud.txt
+      - name: Install what the poll needs
+        run: pip install -r requirements-cloud.txt
+
+      - name: Every Python file compiles
+        run: git ls-files '*.py' | xargs -n1 python -m py_compile
+
+      - name: Every YAML file parses
+        # A profile config that does not parse takes the poll down for that profile only, and silently:
+        # the run reports the other profile's finds and looks healthy.
+        run: |
+          python - <<'PY'
+          import glob, sys, yaml
+          bad = 0
+          for f in sorted(glob.glob('profiles/*/config.yaml') + glob.glob('.github/workflows/*.yml')):
+              try:
+                  yaml.safe_load(open(f))
+                  print('ok  ', f)
+              except Exception as e:
+                  print('FAIL', f, e); bad = 1
+          sys.exit(bad)
+          PY
+
+      - name: The poller imports and its CLI parses
+        # No network and no SUPABASE_DB_URL: argparse prints help and exits before load_env is reached, so this
+        # proves the module and its imports are sound without contacting LinkedIn or Supabase.
+        run: python linkedin_poll.py --help > /dev/null
