@@ -39,6 +39,7 @@ LOG = ROOT / "data" / "linkedin_poll.log"
 API = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
 POSTING = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{job_id}"   # the card has no body text
 LOCATION = "Netherlands"
+
 MIN_WINDOW = 4500         # 75 minutes: the floor, so a run minutes after the last one still sees something
 MAX_WINDOW = 7 * 86400    # a week: the ceiling, so a long gap cannot ask LinkedIn for everything ever posted
 PAGE = 10                 # LinkedIn's own page size for this endpoint, measured: start=0/10/20 each give 10
